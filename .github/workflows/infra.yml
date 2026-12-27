@@ -1,0 +1,102 @@
+name: Infrastructure
+
+# Pull request -> lint, build, and a what-if preview (nothing is changed)
+# Push to main -> lint, build, what-if preview, then deploy
+# Manual run   -> same as a push (only works from main, see README: the
+#                 federated credential only trusts the main branch)
+
+on:
+  pull_request:
+    paths:
+      - "main.bicep"
+      - "modules/**"
+      - ".github/workflows/infra.yml"
+  push:
+    branches: [main]
+    paths:
+      - "main.bicep"
+      - "modules/**"
+      - ".github/workflows/infra.yml"
+  workflow_dispatch:
+
+permissions:
+  id-token: write # needed for the OIDC login to Azure
+  contents: read
+
+# Never run two deployments of the same branch at once, and never cancel one halfway.
+concurrency:
+  group: infra-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  RESOURCE_GROUP: cloud-resume-rg
+
+jobs:
+  validate:
+    name: Lint and build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Lint
+        run: az bicep lint --file main.bicep
+
+      - name: Build (compiles to ARM, fails on errors)
+        run: az bicep build --file main.bicep --stdout > /dev/null
+
+  what-if:
+    name: Preview changes
+    if: github.event_name == 'pull_request'
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: What-if
+        run: |
+          az deployment group what-if \
+            --resource-group "$RESOURCE_GROUP" \
+            --template-file main.bicep
+
+  deploy:
+    name: Deploy
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      # Logged for the record only. Expect some noise: Azure fills in server-side
+      # defaults that the template does not mention, and what-if shows them as changes.
+      - name: What-if (for the log)
+        run: |
+          az deployment group what-if \
+            --resource-group "$RESOURCE_GROUP" \
+            --template-file main.bicep
+
+      - name: Deploy
+        run: |
+          az deployment group create \
+            --resource-group "$RESOURCE_GROUP" \
+            --template-file main.bicep \
+            --name "infra-${{ github.run_number }}"
+
+      - name: Show outputs
+        run: |
+          az deployment group show \
+            --resource-group "$RESOURCE_GROUP" \
+            --name "infra-${{ github.run_number }}" \
+            --query properties.outputs \
+            --output json
