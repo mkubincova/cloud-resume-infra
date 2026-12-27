@@ -1,13 +1,6 @@
-param storageAccountName string = 'apistorage${uniqueString(resourceGroup().id)}'
-param location string = resourceGroup().location
 param functionAppName string
 param cosmosAccountName string
-param pythonVersion string = '3.12'
-param maxInstances int = 10
-param allowedOrigins array = [
-  'https://mkubincova.dev'
-  'https://www.mkubincova.dev'
-]
+param location string = resourceGroup().location
 
 resource cosmosAccount 'Microsoft.DocumentDB/databaseAccounts@2026-07-15' existing = {
   name: cosmosAccountName
@@ -17,6 +10,13 @@ var deploymentContainerName = 'app-package-${functionAppName}'
 var logAnalyticsName = '${functionAppName}-logs'
 var applicationInsightsName = '${functionAppName}-ai'
 var appServicePlanName = '${functionAppName}-plan'
+var storageAccountName = 'apistorage${uniqueString(resourceGroup().id)}'
+var pythonVersion = '3.12' // keep equal to the Python used by tests locally and in CI
+var maxInstances = 10
+var allowedOrigins = [
+  'https://mkubincova.dev'
+  'https://www.mkubincova.dev'
+]
 
 resource storageAccount 'Microsoft.Storage/storageAccounts@2026-09-01' = {
   name: storageAccountName
